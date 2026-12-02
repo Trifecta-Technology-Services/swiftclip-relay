@@ -112,6 +112,11 @@ textarea { resize: vertical; min-height: 90px; }
 .item-file { display: flex; align-items: center; gap: 12px; }
 .item-file .name { font-weight: 600; overflow-wrap: anywhere; }
 .empty { margin: 4px 0 0; font-size: 14px; }
+.paused-note {
+  display: flex; align-items: baseline; gap: 12px; margin: 4px 0 12px; padding: 10px 14px;
+  border-radius: 10px; background: var(--field); font-size: 13px; line-height: 1.45;
+}
+.paused-note p { margin: 0; flex: 1; }
 
 .send-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .spacer { flex: 1; }

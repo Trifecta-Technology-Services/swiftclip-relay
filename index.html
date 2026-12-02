@@ -9,10 +9,10 @@
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#18181a" media="(prefers-color-scheme: dark)">
   <title>SwiftClip Relay</title>
-  <link rel="stylesheet" href="style.css?v=f917641">
+  <link rel="stylesheet" href="style.css?v=d1a517e">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <script type="module" src="app.js?v=f917641"></script>
+  <script type="module" src="app.js?v=d1a517e"></script>
 </head>
 <body>
   <header class="bar">
@@ -68,6 +68,10 @@
             <span id="status" class="dim small" role="status"></span>
             <button class="link" id="clear-all" type="button" title="Deletes every item here from OneDrive. Your SwiftClip history keeps them." hidden>Clear All</button>
           </span>
+        </div>
+        <div id="paused-note" class="paused-note" role="status" hidden>
+          <p id="paused-note-text"></p>
+          <button class="link" id="paused-note-ok" type="button">OK</button>
         </div>
         <ul id="items" class="items" aria-live="polite" aria-relevant="additions"></ul>
         <p id="empty" class="empty dim">Nothing yet. On your Mac, right-click an item in SwiftClip and choose Send to Relay, or press ⌘O.</p>

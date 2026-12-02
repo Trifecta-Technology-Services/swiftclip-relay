@@ -1,6 +1,6 @@
 // Parts of the relay page's logic that don't touch the DOM or the network
 // directly, so they can be tested with node --test.
-import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=f917641';
+import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=d1a517e';
 
 const MASK = '*******';
 /** This many characters of a password always stay hidden, as in SecretMasker. */
@@ -376,5 +376,66 @@ export class DragDepth {
 
   reset() {
     this.depth = 0;
+  }
+}
+
+/**
+ * Keeps the page running in the background while the relay is on. After a
+ * while Edge puts a background page to sleep (sleeping tabs), and Chromium
+ * can freeze one: either way its checks stop, and an item sent meanwhile
+ * isn't noticed, or notified, until the page is next in front. A page that
+ * holds a Web Lock is one they leave running. Each page holds a lock of its
+ * own, so two relay windows never wait on each other.
+ */
+export class StayAwake {
+  constructor(locks, makeName = () => `swiftclip-relay-awake-${crypto.randomUUID()}`) {
+    this.locks = locks;
+    this.makeName = makeName;
+    this.release = null;
+  }
+
+  get isOn() {
+    return this.release !== null;
+  }
+
+  start() {
+    if (this.release || typeof this.locks?.request !== 'function') return;
+    const held = new Promise((resolve) => { this.release = resolve; });
+    try {
+      this.locks.request(this.makeName(), () => held).catch(() => {});
+    } catch {
+      this.release = null;
+    }
+  }
+
+  stop() {
+    this.release?.();
+    this.release = null;
+  }
+}
+
+/** The browser whose settings a note can point to: 'edge', 'chrome' or null. */
+export function browserBrand(nav) {
+  const brands = nav?.userAgentData?.brands?.map((entry) => entry.brand) ?? [];
+  if (brands.includes('Microsoft Edge') || /\bEdg\//.test(nav?.userAgent ?? '')) return 'edge';
+  if (brands.includes('Google Chrome')) return 'chrome';
+  return null;
+}
+
+/**
+ * What the page says when the browser paused it in the background anyway,
+ * with where in that browser's settings to keep it running.
+ */
+export function pausedNote(brand, pausedMs, host) {
+  const minutes = Math.max(1, Math.round(pausedMs / 60000));
+  const length = minutes === 1 ? 'about a minute' : `about ${minutes} minutes`;
+  const waited = 'so new items, and their notifications, waited until you came back.';
+  switch (brand) {
+    case 'edge':
+      return `Edge put this page to sleep for ${length} in the background, ${waited} To keep it awake, open Edge’s Settings › System and performance and add ${host} under “Never put these sites to sleep”.`;
+    case 'chrome':
+      return `Chrome paused this page for ${length} in the background, ${waited} To keep it running, open Chrome’s Settings › Performance and add ${host} under “Always keep these sites active”.`;
+    default:
+      return `Your browser paused this page for ${length} in the background, ${waited}`;
   }
 }

@@ -1,17 +1,18 @@
 // SwiftClip Relay: shows what SwiftClip sent to OneDrive and sends text back.
 // Everything is decrypted and encrypted here in the browser; OneDrive only
 // stores ciphertext. Message text is only ever inserted with textContent.
-import * as auth from './auth.js?v=f917641';
-import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=f917641';
-import { offerInstall, placeAppWindow, registerServiceWorker } from './install.js?v=f917641';
+import * as auth from './auth.js?v=d1a517e';
+import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=d1a517e';
+import { offerInstall, placeAppWindow, registerServiceWorker } from './install.js?v=d1a517e';
 import {
-  ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, afterSend, draggingFiles, droppedFiles,
-  forgetStoredKey, isFramed, markerAction, mask, problemText, readItem, removeAll,
-} from './page-logic.js?v=f917641';
+  ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, StayAwake, afterSend, browserBrand,
+  draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask, pausedNote, problemText, readItem,
+  removeAll,
+} from './page-logic.js?v=d1a517e';
 import {
   FOLDERS, IMAGE_TYPES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, deriveKeys,
   makeFileName, parseFileName, parseKey, safeFileName, seal,
-} from './relay-crypto.js?v=f917641';
+} from './relay-crypto.js?v=d1a517e';
 
 const NOTIFY_STORAGE = 'swiftclip.notify';
 const NOTIFY_DURATION = 10000;
@@ -19,6 +20,8 @@ const SEND_LIFETIME = 5 * 60 * 1000;
 const POLL_VISIBLE = 3000;
 const POLL_HIDDEN = 20000;
 const SWEEP_INTERVAL = 60000;
+/** A pause in the background this long is worth saying the browser made. */
+const PAUSE_WORTH_NOTING = 30000;
 /** How often the key entry view looks for a Sign Out Web Pages. */
 const KEY_ENTRY_CHECK = 10000;
 
@@ -43,6 +46,10 @@ let polling = false;
 let statusError = null;
 /** Set after the first listing, so items already waiting don't notify. */
 let primed = false;
+/** Held while the relay runs, so the browser leaves the page running in the background. */
+const stayAwake = new StayAwake(navigator.locks);
+/** When the browser last froze the page, until it resumes it. */
+let frozenAt = 0;
 
 function show(view) {
   for (const id of views) $(id).hidden = id !== view;
@@ -82,6 +89,8 @@ function keySavedAt() {
 function stopRelay() {
   keys = null;
   clearTimeout(pollTimer);
+  stayAwake.stop();
+  $('paused-note').hidden = true;
   clearItems();
   $('items').replaceChildren();
   $('empty').hidden = false;
@@ -879,6 +888,7 @@ async function startRelay() {
     return;
   }
   show('relay');
+  stayAwake.start();
   $('notify-option').hidden = !notificationsSupported();
   $('notify').checked = notificationsOn();
   primed = false;
@@ -976,6 +986,22 @@ function wireEvents() {
     if (document.visibilityState !== 'visible') return;
     if (keys) poll(); else if (!$('key-entry').hidden) checkSessionEnded();
   });
+  // Edge's sleeping tabs and Chromium's freezing stop a background page's
+  // scripts, firing freeze first and resume once it runs again. The page holds
+  // a lock against that (see StayAwake); if it's frozen anyway, it catches up
+  // and says how to keep the browser from doing it.
+  document.addEventListener('freeze', () => { frozenAt = Date.now(); });
+  document.addEventListener('resume', () => {
+    const paused = frozenAt ? Date.now() - frozenAt : 0;
+    frozenAt = 0;
+    if (!keys) return;
+    poll();
+    if (paused >= PAUSE_WORTH_NOTING) {
+      $('paused-note-text').textContent = pausedNote(browserBrand(navigator), paused, location.host);
+      $('paused-note').hidden = false;
+    }
+  });
+  $('paused-note-ok').addEventListener('click', () => { $('paused-note').hidden = true; });
   // Countdowns, and a page waiting for its key still signs out when told to.
   setInterval(() => {
     if (!$('relay').hidden) render();
