@@ -1,24 +1,28 @@
 // SwiftClip Relay: shows what SwiftClip sent to OneDrive and sends text back.
 // Everything is decrypted and encrypted here in the browser; OneDrive only
 // stores ciphertext. Message text is only ever inserted with textContent.
-import * as auth from './auth.js?v=d1a517e';
-import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=d1a517e';
-import { offerInstall, placeAppWindow, registerServiceWorker } from './install.js?v=d1a517e';
+import * as auth from './auth.js?v=b52e8ee';
+import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=b52e8ee';
+import { offerInstall, placeAppWindow, registerServiceWorker } from './install.js?v=b52e8ee';
 import {
   ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, StayAwake, afterSend, browserBrand,
   draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask, pausedNote, problemText, readItem,
   removeAll,
-} from './page-logic.js?v=d1a517e';
+} from './page-logic.js?v=b52e8ee';
 import {
   FOLDERS, IMAGE_TYPES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, deriveKeys,
   makeFileName, parseFileName, parseKey, safeFileName, seal,
-} from './relay-crypto.js?v=d1a517e';
+} from './relay-crypto.js?v=b52e8ee';
 
 const NOTIFY_STORAGE = 'swiftclip.notify';
 const NOTIFY_DURATION = 10000;
 const SEND_LIFETIME = 5 * 60 * 1000;
-const POLL_VISIBLE = 3000;
-const POLL_HIDDEN = 20000;
+/**
+ * How often the page looks for new items, in the background too: that's
+ * when a notification matters. Checking less often there meant an item sent
+ * a few seconds before the page was brought forward only notified then.
+ */
+const POLL_INTERVAL = 3000;
 const SWEEP_INTERVAL = 60000;
 /** A pause in the background this long is worth saying the browser made. */
 const PAUSE_WORTH_NOTING = 30000;
@@ -202,7 +206,7 @@ async function poll() {
     if (current()) handleError(error);
   } finally {
     polling = false;
-    if (keys) schedulePoll(document.visibilityState === 'visible' ? POLL_VISIBLE : POLL_HIDDEN);
+    if (keys) schedulePoll(POLL_INTERVAL);
   }
 }
 
