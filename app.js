@@ -1,18 +1,18 @@
 // SwiftClip Relay: shows what SwiftClip sent to OneDrive and sends text back.
 // Everything is decrypted and encrypted here in the browser; OneDrive only
 // stores ciphertext. Message text is only ever inserted with textContent.
-import * as auth from './auth.js?v=b52e8ee';
-import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=b52e8ee';
-import { offerInstall, placeAppWindow, registerServiceWorker } from './install.js?v=b52e8ee';
+import * as auth from './auth.js?v=247dfed';
+import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=247dfed';
+import { offerInstall, offerWindowReset, placeAppWindow, registerServiceWorker } from './install.js?v=247dfed';
 import {
   ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, StayAwake, afterSend, browserBrand,
   draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask, pausedNote, problemText, readItem,
   removeAll,
-} from './page-logic.js?v=b52e8ee';
+} from './page-logic.js?v=247dfed';
 import {
   FOLDERS, IMAGE_TYPES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, deriveKeys,
   makeFileName, parseFileName, parseKey, safeFileName, seal,
-} from './relay-crypto.js?v=b52e8ee';
+} from './relay-crypto.js?v=247dfed';
 
 const NOTIFY_STORAGE = 'swiftclip.notify';
 const NOTIFY_DURATION = 10000;
@@ -66,12 +66,13 @@ function show(view) {
 }
 
 let toastTimer = null;
-function toast(text) {
+/** Shows `text` briefly; give a longer `duration`, in milliseconds, to a message that takes longer to read. */
+function toast(text, duration = 2600) {
   const element = $('message');
   element.textContent = text;
   element.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { element.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { element.hidden = true; }, duration);
 }
 
 // MARK: - Key
@@ -1024,6 +1025,7 @@ async function main() {
   placeAppWindow();
   registerServiceWorker();
   offerInstall($('install-app'));
+  offerWindowReset($('reset-window'), (text) => toast(text, 6000));
   wireEvents();
   if (!auth.isConfigured()) {
     show('setup');
