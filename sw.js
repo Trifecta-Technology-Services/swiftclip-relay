@@ -8,7 +8,7 @@
 
 // Replaced with the commit by .github/workflows/pages.yml, so each release
 // installs afresh, caches its own files and removes the last release's.
-const VERSION = '247dfed';
+const VERSION = '4bc234d';
 const CACHE_PREFIX = 'swiftclip-relay-';
 const CACHE = CACHE_PREFIX + VERSION;
 

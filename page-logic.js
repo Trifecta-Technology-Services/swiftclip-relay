@@ -1,6 +1,6 @@
 // Parts of the relay page's logic that don't touch the DOM or the network
 // directly, so they can be tested with node --test.
-import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=247dfed';
+import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=4bc234d';
 
 const MASK = '*******';
 /** This many characters of a password always stay hidden, as in SecretMasker. */
@@ -303,23 +303,42 @@ export class ClipboardExpiry {
 }
 
 /**
- * What to clear once a send finishes. `before` is the composer when the send
- * started and `now` is the composer now: { text, image, file, password }.
- * `sent` is what went out: { text, image, file, password }.
+ * What to change once a send finishes. `before` is the composer when the send
+ * started and `now` is the composer now: { text, attachments, password }.
+ * `sent` is what went out: { text, password, attachments, failed }. `text` is
+ * set only when text was sent, not attachments; `attachments` are the ones
+ * that uploaded, and `failed` says the send stopped on an error.
  *
- * Only what was sent is cleared, and only if it's still there: text typed or a
- * file attached while the upload ran is kept. The Password box is reset only if
- * nothing in the composer changed meanwhile.
+ * Only what was sent is cleared, and only if it's still there: text typed or
+ * files attached while the upload ran are kept, and so are attachments that
+ * didn't go. The Password box is reset only if everything went, nothing in
+ * the composer changed meanwhile and nothing it could be for is left: no
+ * attachments, and no text. A tick kept for attached images or a typed
+ * password mustn't be cleared by a Paste and Send of something else.
+ * Returns the attachments to keep.
  */
 export function afterSend(sent, before, now) {
-  const sentAttachment = Boolean(sent.image || sent.file);
-  const clearsAttachment = sentAttachment && (now.image ?? null) === (sent.image ?? null)
-    && (now.file ?? null) === (sent.file ?? null);
-  const clearsText = !sentAttachment && sent.text === before.text && now.text === sent.text;
-  const untouched = now.text === before.text && now.image === before.image && now.file === before.file
-    && now.password === before.password;
-  return { clearsAttachment, clearsText, clearsPassword: untouched && now.password === sent.password };
+  const uploaded = new Set(sent.attachments ?? []);
+  const attachments = (now.attachments ?? []).filter((attachment) => !uploaded.has(attachment));
+  const clearsText = !sent.failed && sent.text !== undefined && sent.text === before.text && now.text === sent.text;
+  const nowAttached = now.attachments ?? [];
+  const beforeAttached = before.attachments ?? [];
+  const untouched = now.text === before.text && now.password === before.password
+    && nowAttached.length === beforeAttached.length
+    && nowAttached.every((attachment, index) => attachment === beforeAttached[index]);
+  const leftInBox = attachments.length > 0 || (!clearsText && (now.text ?? '').trim() !== '');
+  return {
+    attachments,
+    clearsText,
+    clearsPassword: !sent.failed && untouched && now.password === sent.password && !leftInBox,
+  };
 }
+
+/**
+ * The most files sent at once, each as its own item: as many as SwiftClip
+ * takes in a round (RelayIntakeLimit.perRound), so they all arrive together.
+ */
+export const MAX_ATTACHMENTS = 10;
 
 /** Whether a drag carries files from outside the page, rather than text or a link. */
 export function draggingFiles(dataTransfer) {
@@ -327,9 +346,9 @@ export function draggingFiles(dataTransfer) {
 }
 
 /**
- * What a drop holds: the first file that can be sent, how many there were,
- * and how many folders, which can't be sent. Uses `items`, which can tell a
- * folder from a file at drop time, and falls back to `files`.
+ * What a drop holds: the files, in order, and how many folders, which can't
+ * be sent. Uses `items`, which can tell a folder from a file at drop time,
+ * and falls back to `files`.
  */
 export function droppedFiles(dataTransfer) {
   const items = Array.from(dataTransfer?.items ?? []).filter((item) => item.kind === 'file');
@@ -348,7 +367,47 @@ export function droppedFiles(dataTransfer) {
   } else {
     files = Array.from(dataTransfer?.files ?? []);
   }
-  return { file: files[0] ?? null, count: files.length, folders };
+  return { files, folders };
+}
+
+/**
+ * What to say about what couldn't be attached, or null if everything was.
+ * Each problem is { reason, name }: 'folder', 'tooMany' (over
+ * MAX_ATTACHMENTS), 'tooLarge' (a file over 5 MB), 'cantSend' (an image that
+ * can't be made small enough, or read) or 'unreadable'.
+ */
+export function attachProblemText(problems) {
+  if (!problems.length) return null;
+  if (problems.length === 1) {
+    const [{ reason, name }] = problems;
+    switch (reason) {
+      case 'folder':
+        return 'Folders can’t be sent. Choose the files in it instead.';
+      case 'tooMany':
+        return `Up to ${MAX_ATTACHMENTS} files can be sent at a time, so ${name} wasn’t attached.`;
+      case 'tooLarge':
+        return `${name} is over 5 MB, so it wasn’t attached.`;
+      case 'cantSend':
+        return `${name} can’t be sent.`;
+      default:
+        return `${name} couldn’t be read.`;
+    }
+  }
+  const count = problems.length;
+  const reasons = new Set(problems.map((problem) => problem.reason));
+  if (reasons.size === 1) {
+    switch (problems[0].reason) {
+      case 'folder':
+        return `Folders can’t be sent, so ${count} weren’t attached. Choose the files in them instead.`;
+      case 'tooMany':
+        return `Up to ${MAX_ATTACHMENTS} files can be sent at a time, so ${count} weren’t attached.`;
+      case 'tooLarge':
+        return `${count} files are over 5 MB, so they weren’t attached.`;
+      default:
+        break;
+    }
+  }
+  return `${count} weren’t attached. Files can be up to 5 MB, ${MAX_ATTACHMENTS} at a time, and folders can’t be sent.`;
 }
 
 /**

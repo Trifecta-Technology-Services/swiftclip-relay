@@ -1,18 +1,18 @@
 // SwiftClip Relay: shows what SwiftClip sent to OneDrive and sends text back.
 // Everything is decrypted and encrypted here in the browser; OneDrive only
 // stores ciphertext. Message text is only ever inserted with textContent.
-import * as auth from './auth.js?v=247dfed';
-import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=247dfed';
-import { offerInstall, offerWindowReset, placeAppWindow, registerServiceWorker } from './install.js?v=247dfed';
+import * as auth from './auth.js?v=4bc234d';
+import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=4bc234d';
+import { offerInstall, offerWindowReset, placeAppWindow, registerServiceWorker } from './install.js?v=4bc234d';
 import {
-  ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, StayAwake, afterSend, browserBrand,
-  draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask, pausedNote, problemText, readItem,
-  removeAll,
-} from './page-logic.js?v=247dfed';
+  ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, MAX_ATTACHMENTS, StayAwake, afterSend,
+  attachProblemText, browserBrand, draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask,
+  pausedNote, problemText, readItem, removeAll,
+} from './page-logic.js?v=4bc234d';
 import {
   FOLDERS, IMAGE_TYPES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, deriveKeys,
   makeFileName, parseFileName, parseKey, safeFileName, seal,
-} from './relay-crypto.js?v=247dfed';
+} from './relay-crypto.js?v=4bc234d';
 
 const NOTIFY_STORAGE = 'swiftclip.notify';
 const NOTIFY_DURATION = 10000;
@@ -103,7 +103,7 @@ function stopRelay() {
   pendingCopy.cancel();
   arrivalNotification?.close();
   arrivalNotification = null;
-  clearImage();
+  clearAttachments();
   $('send-text').value = '';
   $('send-password').checked = false;
 }
@@ -577,12 +577,6 @@ function imageURL(entry) {
   return entry.imageURL;
 }
 
-function bytesToBase64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
 /** Browsers only put PNG images on the clipboard, so JPEGs are converted first. */
 async function copyImage(image, isPassword) {
   try {
@@ -640,82 +634,154 @@ async function prepareImage(blob) {
   return prepared;
 }
 
-// MARK: - Sending images
+// MARK: - Attaching
 
-let pendingImage = null;
-let pendingFile = null;
-/** Bumped by every attach and Remove, so a slow one that finishes late is dropped. */
+/**
+ * What's attached to send, in the order it was added: { image } or { file },
+ * each sent as its own item. An image shown here also gets a `previewURL`,
+ * revoked when it's no longer attached, and each gets a `view` once shown.
+ */
+let attachments = [];
+/** Bumped by Remove All, so files still being prepared then are dropped. */
 let attachGeneration = 0;
+/** Files are prepared one after another, so they're attached in the order given. */
+let attachQueue = Promise.resolve();
 
-/** Attaches a chosen, pasted or dropped file: images as images, anything else as a file. */
-function attach(file) {
-  if (file.type.startsWith('image/')) attachImage(file); else attachFile(file);
-}
-
-/** Resolves true if the image is now attached. */
-async function attachImage(blob) {
-  const generation = ++attachGeneration;
-  let prepared;
-  try {
-    prepared = await prepareImage(blob);
-  } catch (error) {
-    if (generation === attachGeneration) toast(error.message || 'That image can’t be sent.');
-    return false;
+/**
+ * Prepares a chosen, pasted or dropped file to send: images as images,
+ * anything else as a file. Returns { attachment } or { problem }.
+ */
+async function prepareAttachment(file) {
+  if (file.type.startsWith('image/')) {
+    try {
+      return { attachment: { image: await prepareImage(file) } };
+    } catch {
+      return { problem: 'cantSend' };
+    }
   }
-  // Something else was attached, or Remove clicked, while it was prepared.
-  if (generation !== attachGeneration) return false;
-  pendingImage = prepared;
-  pendingFile = null;
-  showPasswordOption();
-  $('send-image-preview').src = `data:${pendingImage.type};base64,${bytesToBase64(pendingImage.bytes)}`;
-  $('send-image-preview').hidden = false;
-  $('send-file-icon').hidden = true;
-  $('send-image-info').textContent = `Image ${pendingImage.width} × ${pendingImage.height} · ${formatSize(pendingImage.bytes.length)}`;
-  $('send-image').hidden = false;
-  return true;
-}
-
-async function attachFile(file) {
-  const generation = ++attachGeneration;
-  if (file.size > MAX_ATTACHMENT_BYTES) {
-    toast('Files up to 5 MB can be sent.');
-    return;
-  }
-  let bytes;
+  if (file.size > MAX_ATTACHMENT_BYTES) return { problem: 'tooLarge' };
   try {
-    bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { attachment: { file: { name: safeFileName(file.name), type: file.type || 'application/octet-stream', bytes } } };
   } catch {
-    if (generation === attachGeneration) toast('That file couldn’t be read.');
-    return;
+    return { problem: 'unreadable' };
   }
-  if (generation !== attachGeneration) return;
-  pendingFile = { name: safeFileName(file.name), type: file.type || 'application/octet-stream', bytes };
-  pendingImage = null;
-  showPasswordOption();
-  $('send-image-preview').removeAttribute('src');
-  $('send-image-preview').hidden = true;
-  $('send-file-icon').hidden = false;
-  $('send-image-info').textContent = `${pendingFile.name} · ${formatSize(pendingFile.bytes.length)}`;
-  $('send-image').hidden = false;
 }
 
 /**
- * A file isn't a password, so Password is hidden while one is attached. Its
- * tick is kept, not cleared: if the file is removed, text typed next is still
- * sent masked.
+ * Attaches chosen, pasted or dropped files after what's already attached, up
+ * to MAX_ATTACHMENTS, then says what couldn't be. `folders` counts dropped
+ * folders, which can't be sent.
  */
-function showPasswordOption() {
-  $('password-option').hidden = Boolean(pendingFile);
+function attachFiles(files, folders = 0) {
+  const generation = attachGeneration;
+  attachQueue = attachQueue.then(async () => {
+    const problems = Array.from({ length: folders }, () => ({ reason: 'folder' }));
+    for (const file of files) {
+      if (generation !== attachGeneration) return;
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        problems.push({ reason: 'tooMany', name: file.name });
+        continue;
+      }
+      const { attachment, problem } = await prepareAttachment(file);
+      // Remove All was clicked, or the relay stopped, while it was prepared.
+      if (generation !== attachGeneration) return;
+      if (problem) problems.push({ reason: problem, name: file.name });
+      else setAttachments([...attachments, attachment]);
+    }
+    const text = attachProblemText(problems);
+    if (text) toast(text, 6000);
+  }).catch(() => toast('Those files couldn’t be attached.'));
 }
 
-function clearImage() {
+/** Replaces what's attached, releasing the previews of any that go. */
+function setAttachments(next) {
+  for (const attachment of attachments) {
+    if (attachment.previewURL && !next.includes(attachment)) URL.revokeObjectURL(attachment.previewURL);
+  }
+  attachments = next;
+  renderAttachments();
+}
+
+function clearAttachments() {
   attachGeneration += 1;
-  pendingImage = null;
-  pendingFile = null;
+  setAttachments([]);
+  $('attach-input').value = '';
+}
+
+/** Removes one attachment, keeping keyboard focus in the list. */
+function removeAttachment(attachment) {
+  const index = attachments.indexOf(attachment);
+  const hadFocus = attachment.view?.element.contains(document.activeElement);
+  setAttachments(attachments.filter((candidate) => candidate !== attachment));
+  if (!hadFocus) return;
+  const neighbour = attachments[index] ?? attachments[index - 1];
+  (neighbour?.view?.remove ?? $('send-text')).focus();
+}
+
+/** What an attachment is, for its row and its Remove button. */
+function describeAttachment(attachment) {
+  if (attachment.file) return `${attachment.file.name} · ${formatSize(attachment.file.bytes.length)}`;
+  const { image } = attachment;
+  return `Image ${image.width} × ${image.height} · ${formatSize(image.bytes.length)}`;
+}
+
+/** Builds an attachment's row: { element, remove }. */
+function attachmentRow(attachment) {
+  const row = document.createElement('li');
+  row.className = 'attachment';
+  if (attachment.image) {
+    const { image } = attachment;
+    attachment.previewURL ??= URL.createObjectURL(new Blob([image.bytes], { type: image.type }));
+    const preview = document.createElement('img');
+    // The row's text says what it is.
+    preview.alt = '';
+    preview.src = attachment.previewURL;
+    row.append(preview);
+  } else {
+    const icon = document.createElement('span');
+    icon.className = 'file-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    row.append(icon);
+  }
+  const info = document.createElement('span');
+  info.className = 'attachment-info dim small';
+  info.textContent = describeAttachment(attachment);
+  const remove = button('Remove', () => removeAttachment(attachment));
+  remove.className = 'link';
+  remove.setAttribute('aria-label', `Remove ${attachment.file ? attachment.file.name : 'image'}`);
+  row.append(info, remove);
+  return { element: row, remove };
+}
+
+/**
+ * Shows what's attached. Rows already shown stay where they are, so one
+ * attached or removed doesn't take focus from another.
+ */
+function renderAttachments() {
+  const list = $('attachments');
+  const wanted = attachments.map((attachment) => {
+    attachment.view ??= attachmentRow(attachment);
+    return attachment.view.element;
+  });
+  for (const element of [...list.children]) if (!wanted.includes(element)) element.remove();
+  wanted.forEach((element, index) => {
+    if (list.children[index] !== element) list.insertBefore(element, list.children[index] ?? null);
+  });
+  list.hidden = attachments.length === 0;
+  list.classList.toggle('several', attachments.length > 1);
+  $('attachments-summary').hidden = attachments.length < 2;
+  $('attachments-count').textContent = `${attachments.length} attached, each sent as its own item`;
   showPasswordOption();
-  $('send-image').hidden = true;
-  $('send-image-preview').removeAttribute('src');
-  $('send-image-file').value = '';
+}
+
+/**
+ * Password masks text and hides images. A file isn't a password, so the
+ * option is hidden while only files are attached. Its tick is kept, not
+ * cleared: if the files are removed, text typed next is still sent masked.
+ */
+function showPasswordOption() {
+  $('password-option').hidden = attachments.length > 0 && attachments.every((attachment) => attachment.file);
 }
 
 /**
@@ -750,14 +816,12 @@ function wireFileDrops() {
     depth.reset();
     showOverlay(false);
     if (!canAttach()) return;
-    const { file, count, folders } = droppedFiles(event.dataTransfer);
-    if (!file) {
-      toast(folders ? 'Folders can’t be sent. Drop a file instead.' : 'That couldn’t be read.');
+    const { files, folders } = droppedFiles(event.dataTransfer);
+    if (!files.length && !folders) {
+      toast('That couldn’t be read.');
       return;
     }
-    // Before attaching, so a problem with the file itself (too large) is what stays shown.
-    if (count > 1 || folders) toast(`One file at a time: ${file.name} is attached.`);
-    attach(file);
+    attachFiles(files, folders);
   });
 }
 
@@ -812,42 +876,91 @@ let sending = false;
 
 /** What's in the send box now. */
 function composer() {
-  return { text: $('send-text').value, image: pendingImage, file: pendingFile, password: $('send-password').checked };
+  return { text: $('send-text').value, attachments: [...attachments], password: $('send-password').checked };
 }
 
-async function send(text, password, image = pendingImage, file = pendingFile) {
-  if (sending) return;
-  if (!image && !file && !text.trim()) return;
-  if (!image && !file && new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
+/** The message for an attachment, or for the text when there's none. A file is never a password. */
+function messageFor(text, password, attachment = null) {
+  if (attachment?.file) return { text: '', password: false, from: 'Web', sentAt: Date.now(), file: attachment.file };
+  if (attachment?.image) return { text: '', password, from: 'Web', sentAt: Date.now(), image: attachment.image };
+  return { text, password, from: 'Web', sentAt: Date.now() };
+}
+
+async function uploadMessage(message, sealKeys) {
+  const name = makeFileName(Date.now() + SEND_LIFETIME);
+  const sealed = await seal(message, sealKeys, name, FOLDERS.fromBrowser);
+  await upload(FOLDERS.fromBrowser, name, sealed);
+}
+
+/** What a send says it sent: at least one attachment. */
+function sentText(sent) {
+  if (sent.length === 1) return sent[0].file ? `${sent[0].file.name} sent to SwiftClip` : 'Image sent to SwiftClip';
+  if (sent.every((attachment) => attachment.file)) return `${sent.length} files sent to SwiftClip`;
+  if (sent.every((attachment) => attachment.image)) return `${sent.length} images sent to SwiftClip`;
+  return `${sent.length} items sent to SwiftClip`;
+}
+
+/** Sends what's in the send box: everything attached, or the text when nothing is. */
+function sendComposer() {
+  send({ text: $('send-text').value, password: $('send-password').checked, queued: [...attachments], fromComposer: true });
+}
+
+/**
+ * Sends `queued` attachments one after another, each as its own item, or
+ * `text` when there are none. Attachments from the send box that are removed
+ * while earlier ones upload aren't sent; those that fail stay attached.
+ */
+async function send({ text = '', password = false, queued = [], fromComposer = false }) {
+  if (sending) {
+    // Ctrl+Enter, or a Paste and Send that read the clipboard while this one
+    // started: say so, rather than drop it without a word.
+    toast('Wait for the send in progress to finish, then try again.');
+    return;
+  }
+  if (!queued.length && !text.trim()) return;
+  if (!queued.length && new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
     toast('That’s too long to send.');
     return;
   }
   sending = true;
   const before = composer();
+  const sendKeys = keys;
   const sendButtons = [$('send-button'), $('paste-send')];
   for (const control of sendButtons) control.disabled = true;
+  const uploaded = [];
+  let failure = null;
   try {
-    const name = makeFileName(Date.now() + SEND_LIFETIME);
-    // A file is never a password: the option is hidden while one is attached.
-    const message = file
-      ? { text: '', password: false, from: 'Web', sentAt: Date.now(), file }
-      : image
-        ? { text: '', password, from: 'Web', sentAt: Date.now(), image }
-        : { text, password, from: 'Web', sentAt: Date.now() };
-    const sealed = await seal(message, keys, name, FOLDERS.fromBrowser);
-    await upload(FOLDERS.fromBrowser, name, sealed);
-    // Keep anything typed or attached while it uploaded.
-    const clear = afterSend({ text, image, file, password }, before, composer());
-    if (clear.clearsAttachment) clearImage();
-    if (clear.clearsText) $('send-text').value = '';
-    if (clear.clearsPassword) $('send-password').checked = false;
-    toast(file ? `${file.name} sent to SwiftClip` : image ? 'Image sent to SwiftClip' : 'Sent to SwiftClip');
+    if (!queued.length) await uploadMessage(messageFor(text, password), sendKeys);
+    for (const [index, attachment] of queued.entries()) {
+      if (keys !== sendKeys || (fromComposer && !attachments.includes(attachment))) continue;
+      if (queued.length > 1) $('send-button').textContent = `Sending ${index + 1} of ${queued.length}…`;
+      await uploadMessage(messageFor('', password, attachment), sendKeys);
+      uploaded.push(attachment);
+    }
   } catch (error) {
-    handleError(error);
-    toast(error instanceof SignInRequired ? 'Sign in again to send.' : 'Couldn’t send. Try again.');
+    failure = error;
   } finally {
     sending = false;
+    $('send-button').textContent = 'Send';
     for (const control of sendButtons) control.disabled = false;
+  }
+  // Signed out, or the key changed, while it ran: the send box is already cleared.
+  if (keys !== sendKeys) return;
+  // Keep anything typed or attached while it uploaded, and anything that didn't go.
+  const sent = { text: queued.length ? undefined : text, password, attachments: uploaded, failed: Boolean(failure) };
+  const clear = afterSend(sent, before, composer());
+  setAttachments(clear.attachments);
+  if (clear.clearsText) $('send-text').value = '';
+  if (clear.clearsPassword) $('send-password').checked = false;
+  if (failure) {
+    handleError(failure);
+    if (failure instanceof SignInRequired) toast('Sign in again to send.');
+    else if (uploaded.length) toast(`${sentText(uploaded)}. The rest couldn’t be sent and are still attached: try again.`, 6000);
+    else toast('Couldn’t send. Try again.');
+  } else if (!queued.length) {
+    toast('Sent to SwiftClip');
+  } else if (uploaded.length) {
+    toast(sentText(uploaded));
   }
 }
 
@@ -925,18 +1038,23 @@ function wireEvents() {
   });
   $('notify').addEventListener('change', (event) => setNotifications(event.target.checked));
   $('send-text').addEventListener('paste', (event) => {
-    const file = event.clipboardData?.files?.[0];
-    if (!file) return;
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!files.length) return;
     event.preventDefault();
-    attach(file);
+    attachFiles(files);
   });
   wireFileDrops();
-  $('choose-image').addEventListener('click', () => $('send-image-file').click());
-  $('send-image-file').addEventListener('change', (event) => {
-    const file = event.target.files?.[0];
-    if (file) attach(file);
+  $('attach-files').addEventListener('click', () => $('attach-input').click());
+  $('attach-input').addEventListener('change', (event) => {
+    const files = Array.from(event.target.files ?? []);
+    // Emptied, so choosing the same files again still attaches them.
+    event.target.value = '';
+    if (files.length) attachFiles(files);
   });
-  $('send-image-remove').addEventListener('click', clearImage);
+  $('remove-all').addEventListener('click', () => {
+    clearAttachments();
+    $('send-text').focus();
+  });
   $('clear-all').addEventListener('click', clearAll);
   $('change-key').addEventListener('click', () => {
     forgetKey();
@@ -957,22 +1075,30 @@ function wireEvents() {
   });
   $('send-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    send($('send-text').value, $('send-password').checked);
+    sendComposer();
   });
   $('send-text').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      send($('send-text').value, $('send-password').checked);
+      sendComposer();
     }
   });
+  // Sends only what's on the clipboard: what's attached stays for Send.
   $('paste-send').addEventListener('click', async () => {
     if (sending) return;
     try {
       if (navigator.clipboard.read) {
         for (const item of await navigator.clipboard.read()) {
-          const type = item.types.find((t) => t.startsWith('image/'));
+          const type = item.types.find((candidate) => candidate.startsWith('image/'));
           if (type) {
-            if (await attachImage(await item.getType(type))) send('', $('send-password').checked);
+            let image;
+            try {
+              image = await prepareImage(await item.getType(type));
+            } catch (error) {
+              toast(error.message || 'That image can’t be sent.');
+              return;
+            }
+            send({ password: $('send-password').checked, queued: [{ image }] });
             return;
           }
         }
@@ -982,7 +1108,7 @@ function wireEvents() {
         toast('The clipboard is empty.');
         return;
       }
-      send(text, $('send-password').checked);
+      send({ text, password: $('send-password').checked });
     } catch {
       toast('Your browser blocked reading the clipboard. Paste into the box with Ctrl+V.');
     }
