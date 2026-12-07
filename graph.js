@@ -1,7 +1,7 @@
 // The Microsoft Graph calls the relay page needs.
-import { accessToken } from './auth.js?v=247dfed';
-import { readTextWithin, retryAfterSeconds } from './page-logic.js?v=247dfed';
-import { MAX_FILE_BYTES, ROOT } from './relay-crypto.js?v=247dfed';
+import { accessToken } from './auth.js?v=4bc234d';
+import { readTextWithin, retryAfterSeconds } from './page-logic.js?v=4bc234d';
+import { MAX_FILE_BYTES, ROOT } from './relay-crypto.js?v=4bc234d';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0/me/drive/';
 

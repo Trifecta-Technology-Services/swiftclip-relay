@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.1drv.com https://*.livefilestore.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.1drv.com https://*.livefilestore.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#18181a" media="(prefers-color-scheme: dark)">
   <title>SwiftClip Relay</title>
-  <link rel="stylesheet" href="style.css?v=247dfed">
+  <link rel="stylesheet" href="style.css?v=4bc234d">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <script type="module" src="app.js?v=247dfed"></script>
+  <script type="module" src="app.js?v=4bc234d"></script>
 </head>
 <body>
   <header class="bar">
@@ -81,30 +81,29 @@
       <section class="card">
         <h2>Send to SwiftClip</h2>
         <form id="send-form">
-          <textarea id="send-text" rows="4" placeholder="Type, paste or drop text, an image or a file here" aria-label="Text to send"></textarea>
-          <div id="send-image" class="send-image" hidden>
-            <img id="send-image-preview" alt="Image to send">
-            <span id="send-file-icon" class="file-icon" aria-hidden="true" hidden></span>
-            <span id="send-image-info" class="dim small"></span>
-            <button type="button" class="link" id="send-image-remove">Remove</button>
+          <textarea id="send-text" rows="4" placeholder="Type, paste or drop text, images or files here" aria-label="Text to send"></textarea>
+          <ul id="attachments" class="attachments" aria-label="Attached to send" hidden></ul>
+          <div id="attachments-summary" class="attachments-summary" hidden>
+            <span id="attachments-count" class="dim small"></span>
+            <button type="button" class="link" id="remove-all">Remove All</button>
           </div>
-          <input type="file" id="send-image-file" hidden>
+          <input type="file" id="attach-input" multiple hidden>
           <div class="send-row">
             <label class="check" id="password-option"><input type="checkbox" id="send-password"> Password</label>
             <span class="spacer"></span>
-            <button type="button" id="choose-image">Attach File…</button>
+            <button type="button" id="attach-files">Attach Files…</button>
             <button type="button" id="paste-send">Paste and Send</button>
             <button class="primary" type="submit" id="send-button">Send</button>
           </div>
         </form>
-        <p class="dim small">Arrives in your SwiftClip history within a few seconds. Ctrl+Enter sends. Drop a file anywhere on this page to attach it. Images over 4 MB are scaled down; other files can be up to 5 MB.</p>
+        <p class="dim small">Arrives in your SwiftClip history within a few seconds. Ctrl+Enter sends. Drop files anywhere on this page to attach them, up to 10 at a time; each arrives as its own item. Images over 4 MB are scaled down; other files can be up to 5 MB.</p>
       </section>
     </div>
 
     <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
       <div class="drop-target">
         <strong>Drop to attach</strong>
-        <span>Then choose Send. Images, or other files up to 5 MB.</span>
+        <span>Then choose Send. Up to 10 at a time: images, or other files up to 5 MB.</span>
       </div>
     </div>
 
