@@ -1,18 +1,18 @@
 // SwiftClip Relay: shows what SwiftClip sent to OneDrive and sends text back.
 // Everything is decrypted and encrypted here in the browser; OneDrive only
 // stores ciphertext. Message text is only ever inserted with textContent.
-import * as auth from './auth.js?v=4bc234d';
-import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=4bc234d';
-import { offerInstall, offerWindowReset, placeAppWindow, registerServiceWorker } from './install.js?v=4bc234d';
+import * as auth from './auth.js?v=5011ce1';
+import { GraphError, SignInRequired, download, list, remove, upload } from './graph.js?v=5011ce1';
+import { offerInstall, offerWindowReset, placeAppWindow, registerServiceWorker } from './install.js?v=5011ce1';
 import {
   ClipboardExpiry, DragDepth, FocusDeferral, KEY_SAVED_AT, KEY_STORAGE, MAX_ATTACHMENTS, StayAwake, afterSend,
   attachProblemText, browserBrand, draggingFiles, droppedFiles, forgetStoredKey, isFramed, markerAction, mask,
   pausedNote, problemText, readItem, removeAll,
-} from './page-logic.js?v=4bc234d';
+} from './page-logic.js?v=5011ce1';
 import {
   FOLDERS, IMAGE_TYPES, MAX_ATTACHMENT_BYTES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, deriveKeys,
   makeFileName, parseFileName, parseKey, safeFileName, seal,
-} from './relay-crypto.js?v=4bc234d';
+} from './relay-crypto.js?v=5011ce1';
 
 const NOTIFY_STORAGE = 'swiftclip.notify';
 const NOTIFY_DURATION = 10000;

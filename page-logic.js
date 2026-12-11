@@ -1,10 +1,12 @@
 // Parts of the relay page's logic that don't touch the DOM or the network
 // directly, so they can be tested with node --test.
-import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=4bc234d';
+import { FOLDERS, RelayError, open as openRelayFile, revealedCharacters } from './relay-crypto.js?v=5011ce1';
 
 const MASK = '*******';
 /** This many characters of a password always stay hidden, as in SecretMasker. */
 const MINIMUM_HIDDEN_CHARACTERS = 5;
+/** A password with this many characters that aren't whitespace also shows its last one, as in SecretMasker. */
+const LAST_CHARACTER_MINIMUM_LENGTH = 20;
 const WHITESPACE = /^\p{White_Space}/u;
 const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
@@ -18,33 +20,54 @@ function* characters(text) {
 }
 
 /**
+ * The last character that doesn't start with whitespace, as Swift's
+ * `last(where: { !$0.isWhitespace })` finds it (" ́" counts as whitespace),
+ * read from the end so a long secret stays cheap.
+ */
+function lastNonWhitespace(text) {
+  if (!graphemes) return [...text].reverse().find((character) => !WHITESPACE.test(character)) ?? '';
+  const segments = graphemes.segment(text);
+  for (let index = text.length - 1; index >= 0;) {
+    const { segment, index: start } = segments.containing(index);
+    if (!WHITESPACE.test(segment)) return segment;
+    index = start - 1;
+  }
+  return '';
+}
+
+/**
  * Masks a password for display exactly as SwiftClip's SecretMasker does: the
  * sender's `reveal` leading characters (clamped to 0…4, 0 when not sent) and a
  * fixed `*******`, so it reads the same on the Mac, the iPhone and here.
  * Leading whitespace is skipped and trailing whitespace doesn't count. All or
  * nothing: a password too short to show every requested character with five
- * still hidden shows none, so the mask never gives away its length.
+ * still hidden shows none, so the mask never gives away its length. A
+ * password with 20 or more characters that aren't whitespace, that shows
+ * any, also shows its last one.
  */
 export function mask(text, reveal = 0) {
   const requested = revealedCharacters(reveal);
   const enough = requested + MINIMUM_HIDDEN_CHARACTERS;
   const shown = [];
   let length = 0;
+  let nonWhitespace = 0;
   let trailingWhitespace = 0;
   for (const character of characters(String(text ?? ''))) {
     const isWhitespace = WHITESPACE.test(character);
     if (isWhitespace && length === 0 && shown.length === 0) continue;
-    if (length >= enough) break;
+    if (length >= enough && nonWhitespace >= LAST_CHARACTER_MINIMUM_LENGTH) break;
     if (shown.length < requested) shown.push(isWhitespace ? ' ' : character);
     if (isWhitespace) {
       trailingWhitespace += 1;
     } else {
+      nonWhitespace += 1;
       length += trailingWhitespace + 1;
       trailingWhitespace = 0;
     }
   }
   const visibleCount = length >= enough ? requested : 0;
-  return shown.slice(0, visibleCount).join('') + MASK;
+  const last = visibleCount > 0 && nonWhitespace >= LAST_CHARACTER_MINIMUM_LENGTH ? lastNonWhitespace(String(text)) : '';
+  return shown.slice(0, visibleCount).join('') + MASK + last;
 }
 
 /** Written by SwiftClip's "Sign Out Web Pages": pages signed in before it sign out. */
